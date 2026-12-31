@@ -1,4 +1,12 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_ARXIV_CATEGORIES,
+  DEFAULT_ARXIV_DAYS,
+  DEFAULT_ARXIV_LIMIT,
+  DEFAULT_ARXIV_SEARCH_IN,
+  DEFAULT_ARXIV_SORT,
+} from "@/lib/plugin-defaults";
+import { countTopicMatches } from "@/lib/providers/matching";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type ArxivSearchIn = "all" | "title" | "abstract";
@@ -17,8 +25,6 @@ type ArxivEntry = {
   comment: string | null;
 };
 
-const DEFAULT_CATEGORIES = ["cs.AI", "cs.LG", "cs.CL", "cs.SE", "cs.CR"];
-
 function clampInteger(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.min(max, Math.max(min, Math.round(value)))
@@ -35,12 +41,12 @@ function getList(value: unknown) {
 
 function searchIn(value: unknown): ArxivSearchIn {
   const field = getString(value);
-  return field === "title" || field === "abstract" ? field : "all";
+  return field === "all" || field === "title" || field === "abstract" ? field : DEFAULT_ARXIV_SEARCH_IN;
 }
 
 function sortBy(value: unknown): ArxivSort {
   const sort = getString(value);
-  return sort === "lastUpdatedDate" || sort === "relevance" ? sort : "submittedDate";
+  return sort === "submittedDate" || sort === "lastUpdatedDate" || sort === "relevance" ? sort : DEFAULT_ARXIV_SORT;
 }
 
 function decodeXml(value: string) {
@@ -106,21 +112,26 @@ function dateRange(days: number) {
 
 function buildSearchQuery({
   topic,
-  category,
+  categories,
   author,
   field,
   days,
 }: {
   topic: string;
-  category: string;
+  categories: string[];
   author: string;
   field: ArxivSearchIn;
   days: number;
 }) {
   const fieldPrefix = field === "title" ? "ti" : field === "abstract" ? "abs" : "all";
+  const categoryClause = categories.length === 1
+    ? `cat:${categories[0]}`
+    : categories.length > 1
+      ? `(${categories.map((category) => `cat:${category}`).join(" OR ")})`
+      : null;
   const terms = [
     topic ? `${fieldPrefix}:${compactQueryTerm(topic)}` : null,
-    category ? `cat:${category}` : null,
+    categoryClause,
     author ? `au:${compactQueryTerm(author)}` : null,
     dateRange(days),
   ].filter(Boolean);
@@ -152,8 +163,8 @@ function parseEntries(xml: string): ArxivEntry[] {
 function scoreEntry(entry: ArxivEntry, topics: string[]) {
   const published = Date.parse(entry.published);
   const ageDays = Number.isFinite(published) ? Math.max(0, (Date.now() - published) / 86_400_000) : 30;
-  const haystack = `${entry.title} ${entry.summary} ${entry.categories.join(" ")}`.toLowerCase();
-  const matches = topics.filter((topic) => haystack.includes(topic.toLowerCase())).length;
+  const haystack = `${entry.title} ${entry.summary} ${entry.categories.join(" ")}`;
+  const matches = countTopicMatches(haystack, topics);
   return Math.round(Math.max(0, 30 - ageDays) + matches * 12 + (entry.pdfUrl ? 3 : 0));
 }
 
@@ -173,8 +184,8 @@ async function fetchArxiv(params: URLSearchParams) {
 export class ArxivProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
-    const limit = clampInteger(config.limit, 15, 1, 30);
-    const days = clampInteger(config.days, 30, 1, 365);
+    const limit = clampInteger(config.limit, DEFAULT_ARXIV_LIMIT, 1, 30);
+    const days = clampInteger(config.days, DEFAULT_ARXIV_DAYS, 1, 365);
     const configuredCategories = getList(config.categories).slice(0, 10);
     const author = getString(config.author);
     const field = searchIn(config.arxivSearchIn);
@@ -182,19 +193,21 @@ export class ArxivProvider implements FeedProvider {
     const topics = getList(source.topics).slice(0, 8);
     const categories = configuredCategories.length || topics.length || author
       ? configuredCategories
-      : DEFAULT_CATEGORIES;
-    const searches = [
-      ...topics.map((topic) => ({ topic, category: "" })),
-      ...categories.map((category) => ({ topic: "", category })),
-    ].slice(0, 10);
-    if (!searches.length) searches.push({ topic: "", category: "" });
+      : DEFAULT_ARXIV_CATEGORIES;
+    const searches: Array<{ topic: string; categories: string[] }> = topics.length
+      ? topics.map((topic) => ({ topic, categories }))
+      : author
+        ? [{ topic: "", categories }]
+        : categories.map((category) => ({ topic: "", categories: [category] }));
+    if (!searches.length) searches.push({ topic: "", categories: [] });
+    const boundedSearches = searches.slice(0, 10);
     const responses = await Promise.all(
-      searches.map((search) => {
+      boundedSearches.map((search) => {
         const searchQuery = buildSearchQuery({ ...search, author, field, days });
         const params = new URLSearchParams({
           search_query: searchQuery,
           start: "0",
-          max_results: String(Math.min(50, Math.max(Math.ceil((limit * 4) / searches.length), 8))),
+          max_results: String(Math.min(50, Math.max(Math.ceil((limit * 4) / boundedSearches.length), 8))),
           sortBy: arxivSort,
           sortOrder: "descending",
         });

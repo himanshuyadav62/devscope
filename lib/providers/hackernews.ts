@@ -1,4 +1,11 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_HACKER_NEWS_FEED,
+  DEFAULT_HACKER_NEWS_INCLUDE_DISCUSSIONS,
+  DEFAULT_HACKER_NEWS_LIMIT,
+  DEFAULT_HACKER_NEWS_MIN_SCORE,
+} from "@/lib/plugin-defaults";
+import { countTopicMatches, matchesAnyTopic } from "@/lib/providers/matching";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type HackerNewsFeed = "top" | "best" | "new" | "ask" | "show" | "jobs";
@@ -41,7 +48,7 @@ function hnFeed(value: unknown): HackerNewsFeed {
   const feed = getString(value);
   return ["top", "best", "new", "ask", "show", "jobs"].includes(feed)
     ? feed as HackerNewsFeed
-    : "top";
+    : DEFAULT_HACKER_NEWS_FEED;
 }
 
 function feedEndpoint(feed: HackerNewsFeed) {
@@ -78,15 +85,14 @@ function hostFromUrl(url: string) {
 
 function matchesTopics(item: HackerNewsItem, topics: string[]) {
   if (!topics.length) return true;
-  const text = `${item.title ?? ""} ${item.url ?? ""} ${item.by ?? ""}`.toLowerCase();
-  return topics.some((topic) => text.includes(topic.toLowerCase()));
+  const text = `${item.title ?? ""} ${item.url ?? ""} ${item.by ?? ""}`;
+  return matchesAnyTopic(text, topics);
 }
 
 function scoreItem(item: HackerNewsItem, topics: string[]) {
   const score = item.score ?? 0;
   const comments = item.descendants ?? 0;
-  const title = item.title?.toLowerCase() ?? "";
-  const topicMatches = topics.filter((topic) => title.includes(topic.toLowerCase())).length;
+  const topicMatches = countTopicMatches(item.title ?? "", topics);
 
   return Math.round(
     Math.log10(score + 1) * 24 +
@@ -113,9 +119,14 @@ export class HackerNewsProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
     const feed = hnFeed(config.hnFeed);
-    const limit = clampInteger(config.limit, 15, 1, 30);
-    const minScore = clampInteger(config.minScore, feed === "new" || feed === "jobs" ? 0 : 10, 0, 10_000);
-    const includeDiscussions = getBoolean(config.includeDiscussions, true);
+    const limit = clampInteger(config.limit, DEFAULT_HACKER_NEWS_LIMIT, 1, 30);
+    const minScore = clampInteger(
+      config.minScore,
+      feed === "new" || feed === "jobs" ? 0 : DEFAULT_HACKER_NEWS_MIN_SCORE,
+      0,
+      10_000,
+    );
+    const includeDiscussions = getBoolean(config.includeDiscussions, DEFAULT_HACKER_NEWS_INCLUDE_DISCUSSIONS);
     const topics = source.topics.map((item) => item.trim()).filter(Boolean).slice(0, 8);
     const ids = await hnRequest<number[]>(`${feedEndpoint(feed)}.json`);
     const candidates = ids.slice(0, Math.min(100, Math.max(limit * 6, 30)));

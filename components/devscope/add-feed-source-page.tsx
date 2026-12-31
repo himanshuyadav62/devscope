@@ -4,6 +4,7 @@ import { AddFeedSourceForm } from "@/components/devscope/add-feed-source-dialog"
 import { PluginRecommendations } from "@/components/devscope/plugin-recommendations";
 import { Button } from "@/components/ui/button";
 import type { FeedSource, NewFeedSource } from "@/lib/database.types";
+import { DEFAULT_NEW_SOURCE_PROVIDER } from "@/lib/plugin-defaults";
 import type { PluginRecommendation } from "@/lib/plugin-recommendations";
 import { ArrowLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -22,10 +23,16 @@ export function AddFeedSourcePage({
 }) {
   const router = useRouter();
   const [notice, setNotice] = useState<string | null>(null);
-  const [draft, setDraft] = useState({
-    provider: initialProvider ?? "RSS" as FeedSource["provider"],
+  const [draft, setDraft] = useState<{
+    provider: FeedSource["provider"];
+    name: string;
+    topics: string[];
+    config: FeedSource["config"];
+  }>({
+    provider: initialProvider ?? DEFAULT_NEW_SOURCE_PROVIDER,
     name: initialName ?? "",
     topics: initialTopics ?? [],
+    config: {},
   });
   const formSectionRef = useRef<HTMLElement>(null);
 
@@ -34,6 +41,7 @@ export function AddFeedSourcePage({
       provider: recommendation.provider,
       name: recommendation.name,
       topics: recommendation.suggestedTopics,
+      config: recommendation.suggestedConfig,
     });
     requestAnimationFrame(() => {
       formSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -71,19 +79,20 @@ export function AddFeedSourcePage({
 
       <PluginRecommendations
         recommendations={recommendations}
-        selectedProvider={draft.provider === "RSS" ? undefined : draft.provider}
+        selectedProvider={draft.provider}
         onConfigure={configureRecommendation}
       />
 
       <section ref={formSectionRef} className="mt-8 scroll-mt-6 rounded-2xl border border-[#d8dcd6] bg-white/40 p-5 dark:border-[#2b3530] dark:bg-[#151b18]/60 md:p-7">
         <p className="text-xs font-semibold uppercase text-[#1e6b55] dark:text-[#8bc5af]">Configure source</p>
         <AddFeedSourceForm
-          key={`${draft.provider}:${draft.name}:${draft.topics.join("|")}`}
+          key={`${draft.provider}:${draft.name}:${draft.topics.join("|")}:${JSON.stringify(draft.config)}`}
           onAdd={addFeedSource}
           onCancel={() => router.push("/plugins")}
           initialProvider={draft.provider}
           initialName={draft.name}
           initialTopics={draft.topics}
+          initialConfig={draft.config}
         />
       </section>
 

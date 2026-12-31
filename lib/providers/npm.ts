@@ -1,4 +1,5 @@
 import type { FeedSource } from "@/lib/database.types";
+import { DEFAULT_NPM_DAYS, DEFAULT_NPM_LIMIT } from "@/lib/plugin-defaults";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type NpmVersion = {
@@ -57,8 +58,8 @@ export class NpmProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
     const packages = Array.from(new Set(list(config.packages))).slice(0, 30);
-    const days = clampInteger(config.days, 30, 1, 365);
-    const limit = clampInteger(config.limit, 20, 1, 50);
+    const days = clampInteger(config.days, DEFAULT_NPM_DAYS, 1, 365);
+    const limit = clampInteger(config.limit, DEFAULT_NPM_LIMIT, 1, 50);
     const includePrereleases = config.includePrereleases === true;
     if (!packages.length) throw new Error("npm Package Releases needs at least one package.");
 

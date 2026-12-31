@@ -1,4 +1,10 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_GITHUB_SECURITY_DAYS,
+  DEFAULT_GITHUB_SECURITY_LIMIT,
+  DEFAULT_GITHUB_SECURITY_MIN_CVSS,
+  DEFAULT_GITHUB_SECURITY_MIN_SEVERITY,
+} from "@/lib/plugin-defaults";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type SecuritySeverity = "unknown" | "low" | "medium" | "high" | "critical";
@@ -57,7 +63,9 @@ function dateDaysAgo(days: number) {
 }
 
 function severity(value: unknown): SecuritySeverity {
-  return typeof value === "string" && Object.hasOwn(severityRank, value) ? value as SecuritySeverity : "high";
+  return typeof value === "string" && Object.hasOwn(severityRank, value)
+    ? value as SecuritySeverity
+    : DEFAULT_GITHUB_SECURITY_MIN_SEVERITY;
 }
 
 function headers(): HeadersInit {
@@ -113,10 +121,10 @@ function affectedEcosystems(advisory: GitHubAdvisory) {
 export class GitHubSecurityProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
-    const limit = clampInteger(config.limit, 20, 1, 50);
-    const days = clampInteger(config.days, 30, 1, 365);
+    const limit = clampInteger(config.limit, DEFAULT_GITHUB_SECURITY_LIMIT, 1, 50);
+    const days = clampInteger(config.days, DEFAULT_GITHUB_SECURITY_DAYS, 1, 365);
     const minSeverity = severity(config.minSeverity);
-    const minCvss = clampNumber(config.minCvss, 0, 0, 10);
+    const minCvss = clampNumber(config.minCvss, DEFAULT_GITHUB_SECURITY_MIN_CVSS, 0, 10);
     const packages = list(config.packages).slice(0, 100);
     const ecosystems = list(config.securityEcosystems).filter((item) => supportedEcosystems.has(item)).slice(0, 6);
     const searches: Array<string | null> = ecosystems.length ? ecosystems : [null];
@@ -130,11 +138,11 @@ export class GitHubSecurityProvider implements FeedProvider {
     return advisories
       .filter((advisory) => !advisory.withdrawn_at)
       .filter((advisory) => severityRank[advisory.severity] >= severityRank[minSeverity])
-      .filter((advisory) => (advisory.cvss?.score ?? 0) >= minCvss)
+      .filter((advisory) => advisory.cvss?.score == null || advisory.cvss.score >= minCvss)
       .sort((left, right) => {
         const severityDifference = severityRank[right.severity] - severityRank[left.severity];
         if (severityDifference) return severityDifference;
-        const cvssDifference = (right.cvss?.score ?? 0) - (left.cvss?.score ?? 0);
+        const cvssDifference = (right.cvss?.score ?? -1) - (left.cvss?.score ?? -1);
         return cvssDifference || Date.parse(right.published_at) - Date.parse(left.published_at);
       })
       .slice(0, limit)
