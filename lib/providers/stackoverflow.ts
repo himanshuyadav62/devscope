@@ -1,4 +1,10 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_STACK_OVERFLOW_DAYS,
+  DEFAULT_STACK_OVERFLOW_LIMIT,
+  DEFAULT_STACK_OVERFLOW_MIN_SCORE,
+  DEFAULT_STACK_OVERFLOW_SORT,
+} from "@/lib/plugin-defaults";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type StackOverflowSort = "hot" | "votes" | "activity" | "creation";
@@ -37,7 +43,7 @@ function list(value: unknown) {
 function questionSort(value: unknown): StackOverflowSort {
   return typeof value === "string" && ["hot", "votes", "activity", "creation"].includes(value)
     ? value as StackOverflowSort
-    : "hot";
+    : DEFAULT_STACK_OVERFLOW_SORT;
 }
 
 function stackTag(value: string) {
@@ -86,9 +92,9 @@ export class StackOverflowProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
     const sort = questionSort(config.stackOverflowSort);
-    const limit = clampInteger(config.limit, 20, 1, 50);
-    const days = clampInteger(config.days, 14, 1, 365);
-    const minScore = clampInteger(config.minScore, 3, 0, 100_000);
+    const limit = clampInteger(config.limit, DEFAULT_STACK_OVERFLOW_LIMIT, 1, 50);
+    const days = clampInteger(config.days, DEFAULT_STACK_OVERFLOW_DAYS, 1, 365);
+    const minScore = clampInteger(config.minScore, DEFAULT_STACK_OVERFLOW_MIN_SCORE, 0, 100_000);
     const acceptedOnly = config.acceptedOnly === true;
     const tags = Array.from(new Set([...list(config.tags), ...source.topics].map(stackTag))).slice(0, 8);
     const searches: Array<string | null> = tags.length ? tags : [null];

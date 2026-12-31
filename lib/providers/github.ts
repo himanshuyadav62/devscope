@@ -1,4 +1,10 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_GITHUB_DAYS,
+  DEFAULT_GITHUB_LIMIT,
+  DEFAULT_GITHUB_MIN_STARS,
+} from "@/lib/plugin-defaults";
+import { countTopicMatches } from "@/lib/providers/matching";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type GitHubRepository = {
@@ -46,8 +52,9 @@ function scoreRepository(repository: GitHubRepository, queryTopics: string[]) {
   const pushAgeDays = Math.max(0, (Date.now() - Date.parse(repository.pushed_at)) / DAY_MS);
   const starVelocity = repository.stargazers_count / ageDays;
   const normalizedTopics = new Set((repository.topics ?? []).map((topic) => topic.toLowerCase()));
+  const text = `${repository.full_name} ${repository.description ?? ""}`;
   const topicMatches = queryTopics.filter((topic) =>
-    normalizedTopics.has(topic.toLowerCase().replaceAll(" ", "-")),
+    normalizedTopics.has(topic.toLowerCase().replaceAll(" ", "-")) || countTopicMatches(text, [topic]) > 0,
   ).length;
 
   return Math.round(
@@ -58,6 +65,24 @@ function scoreRepository(repository: GitHubRepository, queryTopics: string[]) {
       (repository.license ? 4 : 0) -
       (repository.fork ? 20 : 0),
   );
+}
+
+function buildTopicLanguageQueries(topics: string[], languages: string[], maxQueries = 8) {
+  if (topics.length && languages.length) {
+    const queries: string[] = [];
+    const total = Math.min(maxQueries, topics.length * languages.length);
+    for (let index = 0; index < total; index += 1) {
+      const topic = topics[index % topics.length];
+      const language = languages[Math.floor(index / topics.length) % languages.length];
+      queries.push(`${JSON.stringify(topic)} in:name,description,readme language:${JSON.stringify(language)}`);
+    }
+    return queries;
+  }
+
+  return [
+    ...topics.map((topic) => `${JSON.stringify(topic)} in:name,description,readme`),
+    ...languages.map((language) => `language:${JSON.stringify(language)}`),
+  ].slice(0, maxQueries);
 }
 
 function buildReason(repository: GitHubRepository) {
@@ -73,9 +98,9 @@ function buildReason(repository: GitHubRepository) {
 export class GitHubProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
-    const days = clampInteger(config.days, 30, 1, 365);
-    const minStars = clampInteger(config.minStars, 25, 0, 1_000_000);
-    const limit = clampInteger(config.limit, 12, 1, 30);
+    const days = clampInteger(config.days, DEFAULT_GITHUB_DAYS, 1, 365);
+    const minStars = clampInteger(config.minStars, DEFAULT_GITHUB_MIN_STARS, 0, 1_000_000);
+    const limit = clampInteger(config.limit, DEFAULT_GITHUB_LIMIT, 1, 30);
     const languages = getList(config.languages).slice(0, 5);
     const topics = getList(source.topics).slice(0, 8);
 
@@ -98,10 +123,7 @@ export class GitHubProvider implements FeedProvider {
       "archived:false",
       "fork:false",
     ];
-    const searches = [
-      ...topics.map((topic) => `${JSON.stringify(topic)} in:name,description,readme`),
-      ...languages.map((language) => `language:${JSON.stringify(language)}`),
-    ].slice(0, 8);
+    const searches = buildTopicLanguageQueries(topics, languages, 8);
     const responses = await Promise.all(
       searches.map(async (search) => {
         const params = new URLSearchParams({

@@ -1,4 +1,11 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_DEVTO_DAYS,
+  DEFAULT_DEVTO_FEED,
+  DEFAULT_DEVTO_LIMIT,
+  DEFAULT_DEVTO_MIN_REACTIONS,
+} from "@/lib/plugin-defaults";
+import { matchesAnyTopic, matchesTopicTerm } from "@/lib/providers/matching";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type DevToFeed = "top" | "fresh" | "rising" | "latest" | "all";
@@ -49,7 +56,7 @@ function getList(value: unknown) {
 
 function devToFeed(value: unknown): DevToFeed {
   const feed = getString(value);
-  return ["top", "fresh", "rising", "latest", "all"].includes(feed) ? feed as DevToFeed : "top";
+  return ["top", "fresh", "rising", "latest", "all"].includes(feed) ? feed as DevToFeed : DEFAULT_DEVTO_FEED;
 }
 
 function feedLabel(feed: DevToFeed) {
@@ -70,10 +77,9 @@ function scoreArticle(article: DevToArticle, topics: string[]) {
   const reactions = article.public_reactions_count ?? article.positive_reactions_count ?? 0;
   const comments = article.comments_count ?? 0;
   const tags = articleTags(article).map((tag) => tag.toLowerCase());
-  const title = article.title.toLowerCase();
   const topicMatches = topics.filter((topic) => {
     const normalized = topic.toLowerCase().replaceAll(" ", "");
-    return title.includes(topic.toLowerCase()) || tags.includes(normalized);
+    return matchesTopicTerm(article.title, topic) || tags.includes(normalized);
   }).length;
 
   return Math.round(
@@ -107,8 +113,10 @@ async function devToRequest(path: string, params: URLSearchParams) {
 
 function matchesTopics(article: DevToArticle, topics: string[]) {
   if (!topics.length) return true;
-  const text = `${article.title} ${article.description ?? ""} ${articleTags(article).join(" ")}`.toLowerCase();
-  return topics.some((topic) => text.includes(topic.toLowerCase()));
+  const tags = new Set(articleTags(article).map((tag) => tag.toLowerCase()));
+  if (topics.some((topic) => tags.has(topicToTag(topic)))) return true;
+  const text = `${article.title} ${article.description ?? ""} ${articleTags(article).join(" ")}`;
+  return matchesAnyTopic(text, topics);
 }
 
 function topicToTag(topic: string) {
@@ -119,9 +127,9 @@ export class DevToProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
     const feed = devToFeed(config.devToFeed);
-    const limit = clampInteger(config.limit, 15, 1, 30);
-    const days = clampInteger(config.days, feed === "top" ? 14 : 30, 1, 365);
-    const minReactions = clampInteger(config.minReactions, 0, 0, 1_000_000);
+    const limit = clampInteger(config.limit, DEFAULT_DEVTO_LIMIT, 1, 30);
+    const days = clampInteger(config.days, feed === "top" ? DEFAULT_DEVTO_DAYS : 30, 1, 365);
+    const minReactions = clampInteger(config.minReactions, DEFAULT_DEVTO_MIN_REACTIONS, 0, 1_000_000);
     const username = getString(config.username);
     const tags = getList(config.tags).slice(0, 8);
     const topics = source.topics.map((item) => item.trim()).filter(Boolean).slice(0, 8);

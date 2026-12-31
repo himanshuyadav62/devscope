@@ -1,4 +1,10 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_YOUTUBE_DAYS,
+  DEFAULT_YOUTUBE_LIMIT,
+  DEFAULT_YOUTUBE_MIN_DURATION_SECONDS,
+} from "@/lib/plugin-defaults";
+import { countTopicMatches, matchesTopicTerm } from "@/lib/providers/matching";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type YouTubeSearchItem = {
@@ -64,8 +70,8 @@ function scoreVideo(video: YouTubeVideo, queryTopics: string[]) {
   const ageDays = Math.max(1, (Date.now() - Date.parse(video.snippet.publishedAt)) / DAY_MS);
   const views = numeric(video.statistics?.viewCount);
   const likes = numeric(video.statistics?.likeCount);
-  const text = `${video.snippet.title} ${video.snippet.description} ${(video.snippet.tags ?? []).join(" ")}`.toLowerCase();
-  const matches = queryTopics.filter((topic) => text.includes(topic.toLowerCase())).length;
+  const text = `${video.snippet.title} ${video.snippet.description} ${(video.snippet.tags ?? []).join(" ")}`;
+  const matches = countTopicMatches(text, queryTopics);
   return Math.round(
     Math.log10(views + 1) * 16 +
       Math.log10(views / ageDays + 1) * 20 +
@@ -122,8 +128,8 @@ export class YouTubeProvider implements FeedProvider {
     }
 
     const config = source.config ?? {};
-    const days = clampInteger(config.days, 14, 1, 90);
-    const limit = clampInteger(config.limit, 12, 1, 30);
+    const days = clampInteger(config.days, DEFAULT_YOUTUBE_DAYS, 1, 90);
+    const limit = clampInteger(config.limit, DEFAULT_YOUTUBE_LIMIT, 1, 30);
     const topics = source.topics.map((item) => item.trim()).filter(Boolean).slice(0, 5);
     const channels = (config.channels ?? []).map((item) => item.trim()).filter(Boolean).slice(0, 5);
     if (!topics.length && !channels.length) {
@@ -174,6 +180,10 @@ export class YouTubeProvider implements FeedProvider {
     );
 
     return videos
+      .filter((video) => {
+        const duration = parseDuration(video.contentDetails?.duration);
+        return duration === null || duration.seconds === 0 || duration.seconds >= DEFAULT_YOUTUBE_MIN_DURATION_SECONDS;
+      })
       .map((video) => ({ video, score: scoreVideo(video, topics) }))
       .sort((left, right) => right.score - left.score)
       .slice(0, limit)
@@ -196,7 +206,7 @@ export class YouTubeProvider implements FeedProvider {
           summary: decodeHtml(video.snippet.description).slice(0, 500),
           topics: Array.from(new Set([
             ...topics.filter((topic) =>
-              `${video.snippet.title} ${video.snippet.description}`.toLowerCase().includes(topic.toLowerCase()),
+              matchesTopicTerm(`${video.snippet.title} ${video.snippet.description}`, topic),
             ),
             ...(video.snippet.tags ?? []).slice(0, 4),
           ])).slice(0, 8),

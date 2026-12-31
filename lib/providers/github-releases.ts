@@ -7,6 +7,11 @@ import {
   type GitHubRelease,
   type GitHubRepository,
 } from "@/lib/github-api";
+import {
+  DEFAULT_GITHUB_RELEASES_DAYS,
+  DEFAULT_GITHUB_RELEASES_LIMIT,
+  DEFAULT_GITHUB_RELEASES_MIN_STARS,
+} from "@/lib/plugin-defaults";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 const DAY_MS = 86_400_000;
@@ -71,17 +76,28 @@ async function discoverTrendingRepositories({
   minStars: number;
   limit: number;
 }) {
-  const searches = [
-    ...topics.map((topic) => ({ topics: [topic], languages: [] as string[] })),
-    ...languages.map((language) => ({ topics: [] as string[], languages: [language] })),
-  ].slice(0, 8);
+  const searches: Array<{ topics: string[]; languages: string[] }> = [];
+  if (topics.length && languages.length) {
+    const total = Math.min(8, topics.length * languages.length);
+    for (let index = 0; index < total; index += 1) {
+      const topic = topics[index % topics.length];
+      const language = languages[Math.floor(index / topics.length) % languages.length];
+      searches.push({ topics: [topic], languages: [language] });
+    }
+  } else {
+    searches.push(
+      ...topics.map((topic) => ({ topics: [topic], languages: [] as string[] })),
+      ...languages.map((language) => ({ topics: [] as string[], languages: [language] })),
+    );
+  }
 
-  if (!searches.length) {
-    searches.push({ topics: [], languages: [] });
+  const boundedSearches = searches.slice(0, 8);
+  if (!boundedSearches.length) {
+    boundedSearches.push({ topics: [], languages: [] });
   }
 
   const responses = await Promise.all(
-    searches.map((search) =>
+    boundedSearches.map((search) =>
       searchGitHubRepositories({
         ...search,
         minStars,
@@ -103,9 +119,9 @@ async function discoverTrendingRepositories({
 export class GitHubReleasesProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
-    const limit = clampInteger(config.limit, 12, 1, 30);
-    const days = clampInteger(config.days, 90, 1, 365);
-    const minStars = clampInteger(config.minStars, 500, 0, 1_000_000);
+    const limit = clampInteger(config.limit, DEFAULT_GITHUB_RELEASES_LIMIT, 1, 30);
+    const days = clampInteger(config.days, DEFAULT_GITHUB_RELEASES_DAYS, 1, 365);
+    const minStars = clampInteger(config.minStars, DEFAULT_GITHUB_RELEASES_MIN_STARS, 0, 1_000_000);
     const includePrereleases = getBoolean(config.includePrereleases, false);
     const languages = getList(config.languages).slice(0, 5);
     const topics = source.topics.map((item) => item.trim()).filter(Boolean).slice(0, 8);

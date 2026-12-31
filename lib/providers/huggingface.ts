@@ -1,4 +1,9 @@
 import type { FeedSource } from "@/lib/database.types";
+import {
+  DEFAULT_HUGGING_FACE_HUB_TYPE,
+  DEFAULT_HUGGING_FACE_LIMIT,
+  DEFAULT_HUGGING_FACE_SORT,
+} from "@/lib/plugin-defaults";
 import type { DiscoveredStory, FeedProvider } from "@/lib/providers/types";
 
 type HuggingFaceKind = "model" | "dataset" | "space";
@@ -81,7 +86,7 @@ function apiPath(kind: HuggingFaceKind) {
 function sortValue(sort: unknown) {
   const value = getString(sort);
   if (["trendingScore", "downloads", "likes", "lastModified"].includes(value)) return value;
-  return "trendingScore";
+  return DEFAULT_HUGGING_FACE_SORT;
 }
 
 function scoreRepo(repo: HuggingFaceRepo, topics: string[]) {
@@ -209,13 +214,25 @@ async function discoverKind(
     });
 }
 
+function interleaveByKind(groups: DiscoveredStory[][], limit: number) {
+  const merged: DiscoveredStory[] = [];
+  const maxLength = Math.max(0, ...groups.map((group) => group.length));
+  for (let index = 0; index < maxLength && merged.length < limit; index += 1) {
+    for (const group of groups) {
+      const item = group[index];
+      if (item && merged.length < limit) merged.push(item);
+    }
+  }
+  return merged;
+}
+
 export class HuggingFaceProvider implements FeedProvider {
   async discover(source: FeedSource): Promise<DiscoveredStory[]> {
     const config = source.config ?? {};
-    const limit = clampInteger(config.limit, 12, 1, 30);
+    const limit = clampInteger(config.limit, DEFAULT_HUGGING_FACE_LIMIT, 1, 30);
     const topics = getList(source.topics).slice(0, 8);
     const tags = getList(config.tags).slice(0, 8);
-    const hubType = getString(config.hubType);
+    const hubType = getString(config.hubType) || DEFAULT_HUGGING_FACE_HUB_TYPE;
     const kinds: HuggingFaceKind[] = hubType === "models"
       ? ["model"]
       : hubType === "datasets"
@@ -229,13 +246,10 @@ export class HuggingFaceProvider implements FeedProvider {
       kinds.map((kind) => discoverKind(source, kind, topics, tags, perKindLimit)),
     );
 
-    return results
-      .flat()
-      .sort((left, right) => {
-        const leftScore = Number(left.metadata?.discoveryScore ?? 0);
-        const rightScore = Number(right.metadata?.discoveryScore ?? 0);
-        return rightScore - leftScore;
-      })
-      .slice(0, limit);
+    if (kinds.length > 1) {
+      return interleaveByKind(results, limit);
+    }
+
+    return results[0]?.slice(0, limit) ?? [];
   }
 }
